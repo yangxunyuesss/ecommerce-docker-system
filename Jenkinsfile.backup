@@ -1,0 +1,228 @@
+pipeline {
+    agent any
+    
+    environment {
+        // Harbor配置（根据实际情况修改）
+        HARBOR_REGISTRY = 'harbor.example.com'
+        HARBOR_PROJECT = 'ecommerce'
+        HARBOR_CREDENTIALS = 'harbor-credentials'
+        
+        // Docker镜像标签
+        FRONTEND_IMAGE = "${HARBOR_REGISTRY}/${HARBOR_PROJECT}/frontend:${env.BUILD_NUMBER}"
+        BACKEND_IMAGE = "${HARBOR_REGISTRY}/${HARBOR_PROJECT}/backend:${env.BUILD_NUMBER}"
+        
+        // 邮件通知配置
+        EMAIL_TO = 'devops@example.com'
+    }
+    
+    options {
+        // 保留最近10次构建
+        buildDiscarder(logRotator(numToKeepStr: '10'))
+        // 超时设置
+        timeout(time: 30, unit: 'MINUTES')
+        // 添加时间戳
+        timestamps()
+    }
+    
+    stages {
+        stage('Checkout') {
+            steps {
+                script {
+                    echo '从Git仓库拉取代码...'
+                    checkout scm
+                    sh 'git rev-parse HEAD > .git/commit-id'
+                    env.GIT_COMMIT = readFile('.git/commit-id').trim()
+                    echo "当前提交: ${env.GIT_COMMIT}"
+                }
+            }
+        }
+        
+        stage('Build Backend') {
+            steps {
+                script {
+                    echo '构建后端项目...'
+                    dir('backend') {
+                        sh '''
+                            mvn clean package -DskipTests
+                        '''
+                    }
+                }
+            }
+            post {
+                success {
+                    archiveArtifacts artifacts: 'backend/target/*.jar', fingerprint: true
+                }
+            }
+        }
+        
+        stage('Build Frontend') {
+            steps {
+                script {
+                    echo '构建前端项目...'
+                    dir('frontend') {
+                        sh '''
+                            npm ci
+                            npm run build
+                        '''
+                    }
+                }
+            }
+            post {
+                success {
+                    archiveArtifacts artifacts: 'frontend/dist/**/*', fingerprint: true
+                }
+            }
+        }
+        
+        stage('Run Tests') {
+            parallel {
+                stage('Backend Tests') {
+                    steps {
+                        script {
+                            echo '执行后端单元测试...'
+                            dir('backend') {
+                                sh '''
+                                    mvn test
+                                '''
+                            }
+                        }
+                    }
+                    post {
+                        always {
+                            // 发布测试报告
+                            junit 'backend/target/surefire-reports/*.xml'
+                            // 发布代码覆盖率报告
+                            publishCoverage(
+                                adapters: [
+                                    jacocoAdapter('backend/target/site/jacoco/jacoco.xml')
+                                ],
+                                sourceFileResolver: sourceFiles('STORE_LAST_BUILD')
+                            )
+                        }
+                    }
+                }
+                
+                stage('Frontend Tests') {
+                    steps {
+                        script {
+                            echo '执行前端测试...'
+                            dir('frontend') {
+                                sh '''
+                                    npm test || true
+                                '''
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        
+        stage('Build Docker Images') {
+            steps {
+                script {
+                    echo '构建Docker镜像...'
+                    
+                    // 构建前端镜像
+                    dir('frontend') {
+                        sh """
+                            docker build -t ${FRONTEND_IMAGE} .
+                            docker tag ${FRONTEND_IMAGE} ${HARBOR_REGISTRY}/${HARBOR_PROJECT}/frontend:latest
+                        """
+                    }
+                    
+                    // 构建后端镜像
+                    dir('backend') {
+                        sh """
+                            docker build -t ${BACKEND_IMAGE} .
+                            docker tag ${BACKEND_IMAGE} ${HARBOR_REGISTRY}/${HARBOR_PROJECT}/backend:latest
+                        """
+                    }
+                }
+            }
+        }
+        
+        stage('Push to Harbor') {
+            steps {
+                script {
+                    echo '推送镜像到Harbor...'
+                    withCredentials([usernamePassword(credentialsId: "${HARBOR_CREDENTIALS}", usernameVariable: 'HARBOR_USER', passwordVariable: 'HARBOR_PASSWORD')]) {
+                        sh """
+                            echo ${HARBOR_PASSWORD} | docker login ${HARBOR_REGISTRY} -u ${HARBOR_USER} --password-stdin
+                            docker push ${FRONTEND_IMAGE}
+                            docker push ${HARBOR_REGISTRY}/${HARBOR_PROJECT}/frontend:latest
+                            docker push ${BACKEND_IMAGE}
+                            docker push ${HARBOR_REGISTRY}/${HARBOR_PROJECT}/backend:latest
+                        """
+                    }
+                }
+            }
+        }
+        
+        stage('Deploy') {
+            steps {
+                script {
+                    echo '使用docker-compose部署...'
+                    sh '''
+                        # 更新docker-compose.yml中的镜像标签
+                        sed -i "s|image:.*frontend.*|image: ${FRONTEND_IMAGE}|g" docker-compose.yml || true
+                        sed -i "s|image:.*backend.*|image: ${BACKEND_IMAGE}|g" docker-compose.yml || true
+                        
+                        # 停止旧容器
+                        docker-compose down || true
+                        
+                        # 启动新容器
+                        docker-compose up -d
+                        
+                        # 等待服务启动
+                        sleep 30
+                        
+                        # 健康检查
+                        docker-compose ps
+                    '''
+                }
+            }
+        }
+    }
+    
+    post {
+        always {
+            // 清理工作空间
+            cleanWs()
+        }
+        success {
+            echo '构建成功！'
+            emailext(
+                subject: "构建成功: ${env.JOB_NAME} #${env.BUILD_NUMBER}",
+                body: """
+                    <h2>构建成功</h2>
+                    <p><b>项目:</b> ${env.JOB_NAME}</p>
+                    <p><b>构建号:</b> ${env.BUILD_NUMBER}</p>
+                    <p><b>提交:</b> ${env.GIT_COMMIT}</p>
+                    <p><b>前端镜像:</b> ${FRONTEND_IMAGE}</p>
+                    <p><b>后端镜像:</b> ${BACKEND_IMAGE}</p>
+                    <p><a href="${env.BUILD_URL}">查看构建详情</a></p>
+                """,
+                to: "${EMAIL_TO}",
+                mimeType: 'text/html'
+            )
+        }
+        failure {
+            echo '构建失败！'
+            emailext(
+                subject: "构建失败: ${env.JOB_NAME} #${env.BUILD_NUMBER}",
+                body: """
+                    <h2>构建失败</h2>
+                    <p><b>项目:</b> ${env.JOB_NAME}</p>
+                    <p><b>构建号:</b> ${env.BUILD_NUMBER}</p>
+                    <p><b>提交:</b> ${env.GIT_COMMIT}</p>
+                    <p><a href="${env.BUILD_URL}">查看构建详情</a></p>
+                """,
+                to: "${EMAIL_TO}",
+                mimeType: 'text/html'
+            )
+        }
+        unstable {
+            echo '构建不稳定！'
+        }
+    }
+}

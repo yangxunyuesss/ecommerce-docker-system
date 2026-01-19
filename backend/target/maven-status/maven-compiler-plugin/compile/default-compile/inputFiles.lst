@@ -1,0 +1,17 @@
+/home/yxy/ecommerce-project/backend/src/main/java/com/ecommerce/EcommerceApplication.java
+/home/yxy/ecommerce-project/backend/src/main/java/com/ecommerce/config/CorsConfig.java
+/home/yxy/ecommerce-project/backend/src/main/java/com/ecommerce/config/SecurityConfig.java
+/home/yxy/ecommerce-project/backend/src/main/java/com/ecommerce/controller/AuthController.java
+/home/yxy/ecommerce-project/backend/src/main/java/com/ecommerce/controller/ProductController.java
+/home/yxy/ecommerce-project/backend/src/main/java/com/ecommerce/controller/UserController.java
+/home/yxy/ecommerce-project/backend/src/main/java/com/ecommerce/dto/LoginRequest.java
+/home/yxy/ecommerce-project/backend/src/main/java/com/ecommerce/dto/RegisterRequest.java
+/home/yxy/ecommerce-project/backend/src/main/java/com/ecommerce/entity/Order.java
+/home/yxy/ecommerce-project/backend/src/main/java/com/ecommerce/entity/OrderItem.java
+/home/yxy/ecommerce-project/backend/src/main/java/com/ecommerce/entity/Product.java
+/home/yxy/ecommerce-project/backend/src/main/java/com/ecommerce/entity/User.java
+/home/yxy/ecommerce-project/backend/src/main/java/com/ecommerce/repository/ProductRepository.java
+/home/yxy/ecommerce-project/backend/src/main/java/com/ecommerce/repository/UserRepository.java
+/home/yxy/ecommerce-project/backend/src/main/java/com/ecommerce/service/AuthService.java
+/home/yxy/ecommerce-project/backend/src/main/java/com/ecommerce/service/ProductService.java
+/home/yxy/ecommerce-project/backend/src/main/java/com/ecommerce/service/UserService.java
